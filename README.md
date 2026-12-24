@@ -4,66 +4,96 @@
 
 *Your assets. Your authority. Beyond a single key.*
 
-KeyContinuity is an Ethereum-based recovery protocol designed to preserve control of digital assets when the original wallet signing key is lost. It replaces the authorized signer of a programmable smart account without reconstructing the lost private key or moving the underlying assets.
+KeyContinuity is a proposed recovery protocol for Ethereum smart accounts. If you lose your signing key, the account can **replace the authorized signer** while keeping the same address, ETH, tokens and NFTs.
 
-## The Problem
+> **v1.0 design · Early development**  
+> The architecture is defined. Smart contracts, testing and independent security review are pending. Development is limited to local networks and testnets. Do not use real funds.
 
-Losing a private key or seed phrase can permanently prevent access to cryptocurrency. Conventional guardian-based recovery improves accessibility but can introduce another risk: compromised or colluding guardians may authorize an unwanted recovery.
+## How can the wallet keep the same address?
 
-## The Proposed Solution
+A **smart account** holds your assets at its own address. A smart contract defines which key can authorize everyday transactions. That key is called the **signer**.
 
-KeyContinuity requires **independent owner verification and guardian authorization** before replacing the wallet's signer. Neither group can recover the account independently.
+Recovery updates the contract's record of the authorized signer without moving any assets. You keep your private keys and seed phrase to yourself. Nobody needs to reconstruct the lost key.
 
-| Recovery component | Requirement |
+**You must set up recovery before losing access.** KeyContinuity cannot restore a seed phrase or unlock an unrelated wallet.
+
+## Who can authorize recovery?
+
+Guardians are people you choose to help approve recovery. If they could appoint a new signer on their own, two compromised guardians could hand control to someone else. KeyContinuity combines **independent proof from the owner** with **approval from two of three guardians**. Neither side can recover the account alone.
+
+You can prove ownership in either of two ways.
+
+| Owner verification | What you need |
 | --- | --- |
-| Standard owner verification | Any 2 of 3: hardware security credential, registered secondary device, offline recovery key |
-| Emergency owner verification | Confidential, variable-length numerical PIN (8–36 digits); original device not required |
-| Guardian verification | Mandatory 2 of 3 approvals |
-| New signer verification | Cryptographic proof of possession of the replacement key |
-| Security delay | 7-day timelock with authorized cancellation |
-| Asset continuity | Same smart account address and assets after signer replacement |
+| **Standard** | Any two of three credentials — your hardware security key, registered secondary device and offline recovery key. |
+| **Emergency** | Proof that you know your emergency PIN. This route must work without the original device. Secure PIN verification is still under research. |
 
-The emergency PIN is a mandatory design requirement, with a target of five incorrect attempts maximum. Its secure verification and resistance to offline guessing remain under research.
+In both cases, you must also provide **cryptographic proof that you control the new key**. This check helps prevent a switch to a key you cannot use.
 
-## Recovery Architecture
+Guardians cannot spend funds. The developer and any company providing support have no authority to override the contract or recover an account on their own.
 
-```text
-2-of-3 owner credentials OR valid emergency PIN proof
-                         +
-              2-of-3 guardian approvals
-                         +
-       New signer proof + valid recovery request
-                         |
-             7-day timelock / cancellation
-                         |
-            Replace the authorized signer
-                         |
-          Same smart account and its assets
+## Recovery flow
+
+```mermaid
+flowchart TD
+    A["2 of 3 owner credentials"] --> C["Owner verified by either route"]
+    B["Emergency PIN proof"] --> C
+    C --> F{"All checks pass for the same request?"}
+    D["2 of 3 guardians approve"] --> F
+    E["Proof of control of the new key"] --> F
+    F -->|No| G["Keep current signer"]
+    F -->|Yes| H["Start 7-day timelock"]
+    H -->|Authorized cancellation| G
+    H -->|Delay ends and request remains valid| I["Execute signer replacement"]
 ```
 
-## Security Principles
+### Example — you lose your phone
 
-- Non-custodial architecture; no collection of private keys or seed phrases.
-- Guardians have no direct transaction authority.
-- No unilateral recovery authority for the company or developer.
-- Replay protection, distinct signature verification and protected recovery policies.
-- Emergency PIN verification must resist offline guessing and enforce the intended attempt limit.
+Suppose your phone held the only copy of your signing key. You still have your hardware security key and offline recovery key.
 
-## Technology Stack
+1. **Create a new key.** Use another device and prove that you control the replacement key.
+2. **Verify ownership.** Present your two remaining credentials. You can use this route even if you forgot your PIN.
+3. **Collect approvals.** Two different guardians approve the request naming your new signer.
+4. **Wait seven days.** The delay starts once all checks pass. An authorized party can cancel the request during this window.
+5. **Complete recovery.** If the request is still valid after the delay, the contract can replace the signer. The old key loses its signing authority. Your account address and assets stay the same.
 
-| Layer | Technology |
+### What if something else goes wrong?
+
+- **You lose two owner credentials.** The emergency PIN route is designed for this case. You still need two guardian approvals, proof of the new key and the full seven-day delay.
+- **Only one guardian is available.** Recovery cannot proceed, even if you have all three owner credentials.
+- **Someone else has your old key.** The seven-day delay applies to signer replacement. The current design gives no guarantee that spending is frozen during that time.
+
+## Why the emergency PIN is still under research
+
+The emergency route is a **required part of the design**. The owner chooses a numeric PIN of 8–36 digits and keeps both the PIN and its length private. The target is a maximum of **five incorrect attempts in total**, including attempts from different devices.
+
+The central problem is how to count guesses. If public blockchain data lets someone check a guess on their own computer, the contract never sees that attempt. An on-chain counter alone cannot enforce the limit.
+
+The design still needs a way to verify the PIN without enabling offline guessing, enforce a shared attempt limit and prevent strangers from using up the owner's attempts.
+
+## Planned smart contract tests
+
+| Scenario | Expected result |
 | --- | --- |
-| Blockchain | Ethereum, EVM, Sepolia testnet |
-| Smart contracts | Solidity |
-| Development and testing | Hardhat 3, Mocha, TypeScript |
-| Blockchain integration | Ethers.js |
-| External wallet | MetaMask |
-| Planned frontend | React |
+| Two guardians approve without owner proof | Recovery is blocked. |
+| One guardian signs twice | Only one approval counts. |
+| An unauthorized caller tries to change the recovery rules | The contract rejects the change. |
+| Someone changes the proposed signer after approval | The original approvals cannot authorize the new signer. |
+| Someone reuses a completed recovery request | The contract rejects it. |
+| Someone tries to execute before seven days have passed | The current signer remains in place. |
+| An authorized party cancels during the delay | The cancelled request can never replace the signer. |
+| A valid request completes after seven days | The new key can sign, the old key cannot, and recovery moves no assets. |
 
-## Project Status
+## Planned technology stack
 
-**Version 1.0 — Early development.** The protocol architecture is defined. Smart contract implementation, secure emergency PIN verification, testing and independent security review remain pending. Development is intended for local networks and testnets only.
+| Purpose | Technology |
+| --- | --- |
+| Smart account and recovery rules | Solidity on the Ethereum Virtual Machine (EVM) |
+| Local development and automated tests | Hardhat 3, TypeScript and Mocha |
+| Blockchain interaction and wallet connection | ethers.js and MetaMask |
+| Frontend | React |
+| Public test network | Ethereum Sepolia |
 
-KeyContinuity builds upon existing smart-account and social recovery concepts. Its research focus is combining independent owner proof with mandatory guardian authorization and device-independent emergency PIN recovery. No claim of novelty or production-grade security is made.
+KeyContinuity builds on existing smart account and social recovery designs. Its research focuses on combining independent owner verification, mandatory guardian approval and device-independent emergency PIN recovery. The project makes no claim of novelty or production readiness.
 
-**Author:** Shashank
+**Author** · Siddharam Kolle
